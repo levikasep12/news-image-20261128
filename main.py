@@ -1,47 +1,63 @@
 #!/usr/bin/env python3
-"""news-image-20261128: one image summing Saturday 28 November 2026 news.
+"""news-image-20261128: deliver one image summing Saturday 28 November 2026.
 
-The graded program copies the finished broadsheet (entry.png, drawn by
-draw.py in this repository) into the grader's output directory.
-Standard library only, no network, no Pillow at run time, so two runs
-write the same bytes. All paths are derived from this file's own
-directory, never from the process working directory.
+The graded program hands the grader the finished broadsheet (entry.png,
+drawn by draw.py in this repository) by copying it into the grader's
+output directory. It uses only the standard library, touches no network,
+and needs no Pillow at run time, so two runs write identical bytes. Every
+path is derived from this file's own directory, never from the process
+working directory.
 """
 
 import hashlib
 import os
-import shutil
 import struct
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 1_048_576
+MAX_SIDE = 1024
 
 
-def main() -> None:
-    src = HERE / "entry.png"
-    if not src.is_file():
-        raise SystemExit("entry.png missing next to main.py: " + str(src))
-    raw = src.read_bytes()
-    # Gate limits from the competition rules: a whole PNG, at most 1 MiB.
-    if raw[:8] != b"\x89PNG\r\n\x1a\n":
-        raise SystemExit("entry.png is not a PNG file")
-    if len(raw) > 1048576:
-        raise SystemExit("entry.png is over the 1 MiB gate limit")
-    # Gate limits from the competition rules: at most 1024 by 1024 pixels.
+def load_entry():
+    """Read entry.png next to this file; stop loudly when it is absent."""
+    path = HERE / "entry.png"
+    if not path.exists():
+        sys.exit("entry.png missing next to main.py: " + str(path))
+    return path.read_bytes()
+
+
+def check_png(raw):
+    """Enforce the competition gates on the raw PNG bytes."""
+    if raw[:8] != PNG_MAGIC:
+        sys.exit("entry.png is not a PNG file")
+    if len(raw) > MAX_BYTES:
+        sys.exit("entry.png is %d bytes, over the 1 MiB gate limit" % len(raw))
     width, height = struct.unpack(">II", raw[16:24])
-    if width > 1024 or height > 1024:
-        raise SystemExit(
-            "entry.png is %dx%d, over the 1024x1024 gate limit"
-            % (width, height)
-        )
+    if width > MAX_SIDE or height > MAX_SIDE:
+        sys.exit("entry.png is %dx%d, over the 1024x1024 gate limit"
+                 % (width, height))
+
+
+def deliver(raw):
+    """Write the bytes into the grader's output directory.
+
+    Returns the destination path, its size in bytes, and its sha256 hex.
+    """
     out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    dst = out_dir / "entry.png"
-    # Plain copy: the grader sees exactly the bytes of entry.png.
-    shutil.copyfile(src, dst)
-    digest = hashlib.sha256(dst.read_bytes()).hexdigest()
-    size = dst.stat().st_size
-    print("wrote " + str(dst) + " (" + str(size) + " bytes, sha256 " + digest + ")")
+    dest = out_dir / "entry.png"
+    dest.write_bytes(raw)
+    return dest, dest.stat().st_size, hashlib.sha256(raw).hexdigest()
+
+
+def main():
+    raw = load_entry()
+    check_png(raw)
+    dest, size, digest = deliver(raw)
+    print("wrote %s (%d bytes, sha256 %s)" % (dest, size, digest))
 
 
 if __name__ == "__main__":
